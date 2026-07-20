@@ -10,51 +10,38 @@ script) routes their outputs and assembles the final recommendation:
     Round 4  Skeptic    -> final review, picks ONE winner
     Round 5  Analyst    -> MVP scope + architecture for the winner
 
-Built for the Claude 5 model family (2026):
-    - claude-opus-4-8  (default for every role - most capable Opus tier)
-    - claude-sonnet-5  (optional cheaper worker tier)
-    - claude-fable-5   (optional: Anthropic's most capable model; premium
-                        pricing, thinking always on - see notes in MODELS)
+Agent -> model mapping lives in agents.config.json next to this script.
+Each agent can run on a different provider:
 
-API features used:
-    - adaptive thinking  (budget_tokens is removed on these models)
-    - output_config.effort
-    - prompt caching     (shared system prefix cached across agents/rounds)
-    - streaming          (long outputs would otherwise hit HTTP timeouts)
+    provider "anthropic"  - Claude 5 family (claude-opus-4-8 default,
+                            claude-sonnet-5, claude-fable-5*)
+    provider "openai"     - any OpenAI chat model; set the exact model ID
+                            in the config (requires `pip install openai`
+                            and OPENAI_API_KEY)
+
+*claude-fable-5 notes: thinking is always on (the script omits the
+`thinking` param for it) and stop_reason == "refusal" should ideally be
+handled with the server-side fallbacks beta - not wired up here.
+
+Anthropic API features used: adaptive thinking, output_config.effort,
+shared-prefix prompt caching, streaming.
 
 Usage:
     export ANTHROPIC_API_KEY=sk-ant-...   # or `ant auth login`
+    export OPENAI_API_KEY=sk-...          # only if an agent uses openai
     python multi-agent/ideation_orchestrator.py "problem statement here"
 """
 
 from __future__ import annotations
 
+import json
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
 
 import anthropic
 
-# ---------------------------------------------------------------------------
-# Configuration
-# ---------------------------------------------------------------------------
-
-MODELS = {
-    # Opus 4.8 is the recommended default for all roles.
-    "designer": "claude-opus-4-8",
-    "skeptic": "claude-opus-4-8",
-    "analyst": "claude-opus-4-8",
-    # Cheaper alternative for less critical roles:
-    #   "designer": "claude-sonnet-5",
-    # Hardest long-horizon reasoning (premium pricing, opt-in only):
-    #   "skeptic": "claude-fable-5",
-    # NOTE: claude-fable-5 requires extra handling - thinking is always on
-    # (omit the `thinking` param entirely) and stop_reason == "refusal"
-    # should be handled with the server-side `fallbacks` beta. This script
-    # targets the Opus/Sonnet surface; see the Claude docs before switching.
-}
-
-EFFORT = "high"          # low | medium | high | xhigh | max
-MAX_TOKENS = 32_000      # streamed, so large values are safe
+CONFIG_PATH = Path(__file__).parent / "agents.config.json"
 
 # Stable shared prefix - identical bytes for every agent and every round, so
 # after the first request each subsequent call reads it from cache instead of
@@ -96,21 +83,57 @@ plan, not a pitch deck.""",
 
 
 # ---------------------------------------------------------------------------
-# Agent call
+# Config
 # ---------------------------------------------------------------------------
 
-client = anthropic.Anthropic()
+def load_config() -> dict[str, dict]:
+    raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    defaults = raw.get("defaults", {})
+    agents = {}
+    for role in ROLES:
+        cfg = {**defaults, **raw.get("agents", {}).get(role, {})}
+        if "model" not in cfg:
+            raise SystemExit(f"agents.config.json: missing model for '{role}'")
+        agents[role] = cfg
+    return agents
 
 
-def run_agent(role: str, task: str, label: str) -> str:
-    """Run one agent turn. Streams the response, returns the full text."""
-    print(f"\n=== {label} [{role} / {MODELS[role]}] ===", flush=True)
+AGENTS = load_config()
 
-    with client.messages.stream(
-        model=MODELS[role],
-        max_tokens=MAX_TOKENS,
-        thinking={"type": "adaptive"},
-        output_config={"effort": EFFORT},
+_anthropic_client: anthropic.Anthropic | None = None
+_openai_client = None
+
+
+def anthropic_client() -> anthropic.Anthropic:
+    global _anthropic_client
+    if _anthropic_client is None:
+        _anthropic_client = anthropic.Anthropic()
+    return _anthropic_client
+
+
+def openai_client():
+    global _openai_client
+    if _openai_client is None:
+        try:
+            from openai import OpenAI
+        except ImportError:
+            raise SystemExit(
+                "An agent is configured with provider 'openai' but the SDK "
+                "is not installed. Run: pip install openai"
+            )
+        _openai_client = OpenAI()
+    return _openai_client
+
+
+# ---------------------------------------------------------------------------
+# Provider calls
+# ---------------------------------------------------------------------------
+
+def call_anthropic(cfg: dict, role: str, task: str) -> str:
+    kwargs: dict = dict(
+        model=cfg["model"],
+        max_tokens=cfg.get("max_tokens", 32_000),
+        output_config={"effort": cfg.get("effort", "high")},
         system=[
             # Shared frozen prefix first, cache breakpoint on it: every agent
             # in every round reuses this cache entry.
@@ -124,10 +147,22 @@ def run_agent(role: str, task: str, label: str) -> str:
             {"type": "text", "text": ROLES[role]},
         ],
         messages=[{"role": "user", "content": task}],
-    ) as stream:
+    )
+    # claude-fable-5: thinking is always on; sending any thinking config
+    # other than adaptive is rejected - simplest is to omit the param.
+    if not cfg["model"].startswith("claude-fable"):
+        kwargs["thinking"] = {"type": "adaptive"}
+
+    with anthropic_client().messages.stream(**kwargs) as stream:
         for text in stream.text_stream:
             print(text, end="", flush=True)
         message = stream.get_final_message()
+
+    if message.stop_reason == "refusal":
+        raise SystemExit(
+            f"[{role}] request was refused (stop_reason=refusal). "
+            "Consider the server-side fallbacks beta for claude-fable-5."
+        )
 
     usage = message.usage
     print(
@@ -137,7 +172,41 @@ def run_agent(role: str, task: str, label: str) -> str:
         f" out={usage.output_tokens}",
         flush=True,
     )
-    return "".join(block.text for block in message.content if block.type == "text")
+    return "".join(b.text for b in message.content if b.type == "text")
+
+
+def call_openai(cfg: dict, role: str, task: str) -> str:
+    client = openai_client()
+    parts: list[str] = []
+    stream = client.chat.completions.create(
+        model=cfg["model"],
+        max_completion_tokens=cfg.get("max_tokens", 16_000),
+        stream=True,
+        messages=[
+            {"role": "system", "content": SHARED_SYSTEM + "\n\n" + ROLES[role]},
+            {"role": "user", "content": task},
+        ],
+    )
+    for chunk in stream:
+        delta = chunk.choices[0].delta.content if chunk.choices else None
+        if delta:
+            parts.append(delta)
+            print(delta, end="", flush=True)
+    print(flush=True)
+    return "".join(parts)
+
+
+PROVIDERS = {"anthropic": call_anthropic, "openai": call_openai}
+
+
+def run_agent(role: str, task: str, label: str) -> str:
+    """Run one agent turn. Streams the response, returns the full text."""
+    cfg = AGENTS[role]
+    provider = cfg.get("provider", "anthropic")
+    if provider not in PROVIDERS:
+        raise SystemExit(f"Unknown provider '{provider}' for agent '{role}'")
+    print(f"\n=== {label} [{role} / {provider}:{cfg['model']}] ===", flush=True)
+    return PROVIDERS[provider](cfg, role, task)
 
 
 # ---------------------------------------------------------------------------

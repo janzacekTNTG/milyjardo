@@ -1,0 +1,37 @@
+{
+  "defaults": {
+    "provider": "anthropic",
+    "max_tokens": 32000,
+    "effort": "high"
+  },
+  "agents": {
+    "designer": {
+      "provider": "anthropic",
+      "model": "claude-opus-4-8"
+    },
+    "skeptic": {
+      "provider": "anthropic",
+      "model": "claude-opus-4-8"
+    },
+    "analyst": {
+      "provider": "anthropic",
+      "model": "claude-opus-4-8"
+    }
+  },
+  "_examples": {
+    "_comment": "Zkopiruj do 'agents' a uprav. U OpenAI modelu over presne API ID (napr. 'sol 5.6' -> skutecny identifikator v OpenAI docs).",
+    "designer_on_sonnet": {
+      "provider": "anthropic",
+      "model": "claude-sonnet-5"
+    },
+    "skeptic_on_fable": {
+      "provider": "anthropic",
+      "model": "claude-fable-5"
+    },
+    "analyst_on_openai": {
+      "provider": "openai",
+      "model": "sol-5.6",
+      "max_tokens": 16000
+    }
+  }
+}

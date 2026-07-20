@@ -2,15 +2,38 @@
 
 Tříagentní produktově-ideační proces (Designer → Skeptik → Analytik) řízený
 deterministickým orchestrátorem v Pythonu, postavený na **Claude 5 frontier
-modelech** přes oficiální Anthropic SDK.
+modelech**, s volitelnou podporou agentů na modelech OpenAI.
 
-## Modely (2026)
+## Konfigurace agentů — `agents.config.json`
+
+Mapování agent → provider/model je v odděleném souboru
+`multi-agent/agents.config.json` (sekce `_examples` obsahuje vzory):
+
+```json
+"skeptic": { "provider": "anthropic", "model": "claude-fable-5" },
+"analyst": { "provider": "openai", "model": "sol-5.6" }
+```
 
 | Role | Výchozí model | Alternativy |
 |---|---|---|
 | Designer | `claude-opus-4-8` | `claude-sonnet-5` (levnější) |
 | Skeptik | `claude-opus-4-8` | `claude-fable-5` (nejnáročnější reasoning, prémiová cena) |
-| Analytik | `claude-opus-4-8` | `claude-sonnet-5` |
+| Analytik | `claude-opus-4-8` | libovolný OpenAI model (`provider: "openai"`) |
+
+Provider `openai` vyžaduje `pip install openai` a `OPENAI_API_KEY`. Přesné
+API ID modelu (např. pro „sol 5.6") ověř v dokumentaci OpenAI — v configu je
+jen placeholder.
+
+## Skill `/ideate`
+
+Proces je zprovozněný i jako Claude Code skill
+(`.claude/skills/ideate/SKILL.md`) — v repozitáři pak stačí:
+
+```
+/ideate popis problému k řešení
+```
+
+Skill ověří API klíče podle configu, spustí orchestrátor a shrne výsledek.
 
 Poznámky k API (rodina Claude 5 / Opus 4.7+):
 
