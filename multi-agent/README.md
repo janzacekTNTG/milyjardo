@@ -1,0 +1,48 @@
+# Multi-Agent Ideation Orchestrator
+
+Tříagentní produktově-ideační proces (Designer → Skeptik → Analytik) řízený
+deterministickým orchestrátorem v Pythonu, postavený na **Claude 5 frontier
+modelech** přes oficiální Anthropic SDK.
+
+## Modely (2026)
+
+| Role | Výchozí model | Alternativy |
+|---|---|---|
+| Designer | `claude-opus-4-8` | `claude-sonnet-5` (levnější) |
+| Skeptik | `claude-opus-4-8` | `claude-fable-5` (nejnáročnější reasoning, prémiová cena) |
+| Analytik | `claude-opus-4-8` | `claude-sonnet-5` |
+
+Poznámky k API (rodina Claude 5 / Opus 4.7+):
+
+- **Adaptive thinking** — `thinking: {"type": "adaptive"}`; `budget_tokens`
+  je odstraněn (vrací 400).
+- **Sampling parametry odstraněny** — `temperature`/`top_p`/`top_k` na
+  Opus 4.8 vrací 400; chování se řídí promptem a `output_config.effort`.
+- **Prompt caching** — sdílený systémový prefix je označen
+  `cache_control: {"type": "ephemeral"}`, takže se cachuje napříč agenty
+  i koly. Cache hity ověříš ve výpisu `cache_read=` po každém kole.
+- **Streaming** — dlouhé výstupy se streamují (`messages.stream()` +
+  `get_final_message()`), jinak hrozí HTTP timeout.
+- **`claude-fable-5`** vyžaduje navíc: vynechat `thinking` parametr úplně
+  (je vždy zapnutý), ošetřit `stop_reason == "refusal"` a ideálně zapnout
+  server-side `fallbacks` beta. Viz komentář v `MODELS`.
+
+## Spuštění
+
+```bash
+pip install anthropic
+export ANTHROPIC_API_KEY=sk-ant-...   # nebo `ant auth login`
+
+python multi-agent/ideation_orchestrator.py "popis problému k řešení"
+```
+
+Bez argumentu běží ukázkový problém (fragmentace konverzací napříč LLM
+nástroji). Výstup: `ideation_report.md` s kompletním záznamem všech 5 kol.
+
+## Průběh
+
+1. **Designer** vygeneruje 5–7 odvážných konceptů
+2. **Skeptik** kritizuje: KILL / SURVIVE / STRONG + top 3
+3. **Designer** zpřesní přeživší koncepty proti kritice
+4. **Skeptik** vybere jednoho vítěze
+5. **Analytik** postaví MVP plán (scope, architektura, rizika, metriky)
