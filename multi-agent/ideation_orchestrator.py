@@ -30,12 +30,18 @@ Usage:
     export ANTHROPIC_API_KEY=sk-ant-...   # or `ant auth login`
     export OPENAI_API_KEY=sk-...          # only if an agent uses openai
     python multi-agent/ideation_orchestrator.py "problem statement here"
+    python multi-agent/ideation_orchestrator.py -p anthropic "problem..."
+    python multi-agent/ideation_orchestrator.py -p multi "problem..."
+
+The --preset/-p switch selects an agent line-up from the "presets" section
+of agents.config.json (e.g. "anthropic" = all-Claude tiers, "multi" =
+mixed Anthropic + OpenAI). Without it, the "agents" section is used.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -86,19 +92,33 @@ plan, not a pitch deck.""",
 # Config
 # ---------------------------------------------------------------------------
 
-def load_config() -> dict[str, dict]:
+def load_config(preset: str | None = None) -> dict[str, dict]:
     raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     defaults = raw.get("defaults", {})
+    if preset:
+        presets = raw.get("presets", {})
+        if preset not in presets:
+            available = ", ".join(sorted(k for k in presets if not k.startswith("_")))
+            raise SystemExit(
+                f"Unknown preset '{preset}'. Available presets: {available or '(none)'}"
+            )
+        source = presets[preset]
+    else:
+        source = raw.get("agents", {})
     agents = {}
     for role in ROLES:
-        cfg = {**defaults, **raw.get("agents", {}).get(role, {})}
+        cfg = {**defaults, **source.get(role, {})}
         if "model" not in cfg:
-            raise SystemExit(f"agents.config.json: missing model for '{role}'")
+            raise SystemExit(
+                f"agents.config.json: missing model for '{role}'"
+                + (f" in preset '{preset}'" if preset else "")
+            )
         agents[role] = cfg
     return agents
 
 
-AGENTS = load_config()
+# Filled in by main() (or defaults when imported as a module).
+AGENTS: dict[str, dict] = load_config()
 
 _anthropic_client: anthropic.Anthropic | None = None
 _openai_client = None
@@ -281,7 +301,21 @@ def orchestrate(problem: str) -> str:
 
 
 def main() -> None:
-    problem = " ".join(sys.argv[1:]).strip() or (
+    parser = argparse.ArgumentParser(description="Multi-agent ideation")
+    parser.add_argument(
+        "-p", "--preset",
+        help="agent line-up from the 'presets' section of agents.config.json "
+             "(e.g. 'anthropic' = all-Claude, 'multi' = Anthropic + OpenAI mix)",
+    )
+    parser.add_argument("problem", nargs="*", help="problem statement")
+    args = parser.parse_args()
+
+    global AGENTS
+    AGENTS = load_config(args.preset)
+    lineup = ", ".join(f"{r}={c['provider']}:{c['model']}" for r, c in AGENTS.items())
+    print(f"Line-up ({args.preset or 'default'}): {lineup}", flush=True)
+
+    problem = " ".join(args.problem).strip() or (
         "I have 8 LLM subscriptions and can't remember which conversation "
         "was where. Concept area: cross-model chat history search, tagging "
         "and memory continuity."

@@ -24,6 +24,19 @@ Provider `openai` vyžaduje `pip install openai` a `OPENAI_API_KEY`. Přesné
 API ID modelu (např. pro „sol 5.6") ověř v dokumentaci OpenAI — v configu je
 jen placeholder.
 
+## Presety — přepínač `--preset` / `-p`
+
+Kromě výchozí sekce `agents` má config sekci `presets` s hotovými sestavami:
+
+| Preset | Sestava | Spuštění |
+|---|---|---|
+| *(bez presetu)* | sekce `agents` (vše Opus 4.8) | `python multi-agent/ideation_orchestrator.py "problém"` |
+| `anthropic` | čistě Claude — Sonnet 5 designer, Opus 4.8 skeptik+analytik | `... -p anthropic "problém"` |
+| `multi` | multimodel mix — Claude + OpenAI skeptik | `... -p multi "problém"` |
+
+Vlastní preset přidáš jako další klíč v sekci `presets` configu — je hned
+dostupný přes `-p <název>`.
+
 ## Skill `/ideate`
 
 Proces je zprovozněný i jako Claude Code skill
@@ -31,9 +44,12 @@ Proces je zprovozněný i jako Claude Code skill
 
 ```
 /ideate popis problému k řešení
+/ideate --preset multi popis problému        # nebo slovně: "více multimodel agentů"
 ```
 
-Skill ověří API klíče podle configu, spustí orchestrátor a shrne výsledek.
+Skill namapuje přepínač i slovní formulace ("více anthropic agentů" →
+`-p anthropic`, "více multimodel agentů" → `-p multi`), ověří API klíče
+podle zvolené sady a spustí orchestrátor.
 
 Poznámky k API (rodina Claude 5 / Opus 4.7+):
 

@@ -7,19 +7,34 @@ description: Run the multi-agent product ideation process (Designer -> Skeptic -
 
 Run the three-agent ideation orchestrator on the problem the user provided.
 
+## Arguments and switches
+
+Parse the skill arguments before running:
+
+- `--preset anthropic` (aliases the user may use: "anthropic", "čistě
+  anthropic", "více anthropic agentů") — all-Claude line-up from the
+  `presets.anthropic` section of the config.
+- `--preset multi` (aliases: "multi", "multimodel", "více multimodel
+  agentů", "mix s OpenAI") — mixed Anthropic + OpenAI line-up from
+  `presets.multi`.
+- No preset — the default `agents` section of the config.
+- Everything else is the problem statement.
+
 ## Steps
 
-1. Take the user's problem statement from the skill arguments. If none was
-   given, ask the user what problem to ideate on before running anything.
-2. Check that credentials for every provider used in
-   `multi-agent/agents.config.json` are available:
+1. Take the problem statement and optional preset from the skill arguments
+   (map natural-language phrasing to `--preset` per the aliases above). If
+   no problem was given, ask the user what to ideate on before running.
+2. Check that credentials for every provider in the SELECTED line-up
+   (`multi-agent/agents.config.json`, section `agents` or `presets.<name>`)
+   are available:
    - `anthropic` agents need `ANTHROPIC_API_KEY` (or an `ant auth login` profile)
    - `openai` agents need `OPENAI_API_KEY` and the `openai` package installed
    If a key is missing, tell the user which one and stop.
 3. Run from the repo root:
 
    ```bash
-   python multi-agent/ideation_orchestrator.py "<problem statement>"
+   python multi-agent/ideation_orchestrator.py [--preset anthropic|multi] "<problem statement>"
    ```
 
    The run streams all 5 rounds and can take several minutes — run it in the
